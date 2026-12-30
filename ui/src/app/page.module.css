@@ -71,6 +71,39 @@
     color: var(--muted);
   }
   
+  .pickerRow {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-left: 10px;
+  }
+
+  .picker {
+    display: inline-flex;
+    align-items: center;
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--border2);
+    border-radius: 10px;
+    background: #fff;
+    color: var(--text);
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .picker input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+  }
+
+  .picker:hover,
+  .picker:focus-within {
+    border-color: var(--blue);
+  }
+
   .mono {
     font-family: var(--mono);
   }
@@ -89,6 +122,13 @@
     }
   }
   
+  .column {
+    display: grid;
+    gap: 18px;
+    align-content: start;
+    min-width: 0;
+  }
+
   .card {
     background: var(--card);
     border: 1px solid var(--border);
