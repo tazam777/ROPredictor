@@ -3,40 +3,13 @@
 import { useEffect, useMemo, useState } from "react";
 import styles from "./page.module.css";
 
-type SchemaResponse = {
-  excel_path: string;
-  sheet: string | null;
-  header_rows: number;
-  headers: string[];
-  configured: {
-    categorical_inputs: string[];
-    numeric_inputs: string[];
-    output_columns: string[];
-    tolerances: {
-      default: { abs: number; pct: number };
-      overrides: Record<string, { abs?: number; pct?: number }>;
-    };
-  };
-};
-
-type MatchResult = {
-  matched_row: number;
-  distance: number;
-  outputs: Record<string, any>;
-  output_cells: Record<string, string>;
-  matched_inputs: Record<string, any>;
-};
-
-type PredictResponse = {
-  matches: MatchResult[];
-};
-
-type UniqueValuesResponse = Record<string, string[]>;
-
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
+import {
+  API_BASE, DataPicker, getSchema, getUniqueValues, LIVE, placeholderFor, predict, Visual,
+  type PredictResponse, type SchemaResponse, type UniqueValuesResponse,
+} from "./platform";
 
 export default function Page() {
+  const [dataVersion, setDataVersion] = useState(0);
   const [schema, setSchema] = useState<SchemaResponse | null>(null);
   const [uniqueVals, setUniqueVals] = useState<UniqueValuesResponse>({});
   const [loadingSchema, setLoadingSchema] = useState(false);
@@ -49,6 +22,9 @@ export default function Page() {
   const [predictLoading, setPredictLoading] = useState(false);
   const [predictError, setPredictError] = useState<string | null>(null);
   const [results, setResults] = useState<PredictResponse | null>(null);
+  const [picked, setPicked] = useState<number | null>(null);
+  const matches = results?.matches ?? [];
+  const shown = matches.find((m) => m.matched_row === picked) ?? matches[0] ?? null;
 
   useEffect(() => {
     let cancelled = false;
@@ -58,9 +34,7 @@ export default function Page() {
       setSchemaError(null);
 
       try {
-        const res = await fetch(`${API_BASE}/schema`, { cache: "no-store" });
-        if (!res.ok) throw new Error(`Schema fetch failed: ${res.status}`);
-        const data = (await res.json()) as SchemaResponse;
+        const data = await getSchema();
         if (cancelled) return;
 
         setSchema(data);
@@ -75,13 +49,8 @@ export default function Page() {
         setNumeric(initNum);
 
         // fetch dropdown options
-        const uv = await fetch(`${API_BASE}/unique_values`, { cache: "no-store" });
-        if (uv.ok) {
-          const uvData = (await uv.json()) as UniqueValuesResponse;
-          if (!cancelled) setUniqueVals(uvData);
-        } else {
-          if (!cancelled) setUniqueVals({});
-        }
+        const uvData = await getUniqueValues();
+        if (!cancelled) setUniqueVals(uvData);
       } catch (e: any) {
         if (!cancelled) setSchemaError(e?.message ?? "Failed to load schema");
       } finally {
@@ -93,7 +62,7 @@ export default function Page() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [dataVersion]);
 
   const canSubmit = useMemo(() => {
     if (!schema) return false;
@@ -129,32 +98,25 @@ export default function Page() {
     }
 
     try {
-      const res = await fetch(`${API_BASE}/predict`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          categorical: catPayload,
-          numeric: numPayload,
-          top_k: topK,
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        const msg =
-          typeof data?.detail === "string"
-            ? data.detail
-            : JSON.stringify(data?.detail ?? data);
-        throw new Error(msg);
-      }
-
-      setResults(data as PredictResponse);
+      setResults(await predict({ categorical: catPayload, numeric: numPayload, top_k: topK }));
     } catch (e: any) {
       setPredictError(e?.message ?? "Predict request failed");
     } finally {
       setPredictLoading(false);
     }
   }
+
+  // Single-file version: search again whenever an input changes.
+  useEffect(() => {
+    if (!LIVE) return;
+    if (canSubmit) {
+      onSubmit();
+    } else {
+      setPredictError(null);
+      setResults(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canSubmit, categorical, numeric, topK]);
 
   function resetForm() {
     if (!schema) return;
@@ -182,7 +144,9 @@ export default function Page() {
             enter numeric values to fetch closest matches with cell references.
           </p>
           <div className={styles.apiLine}>
-            API: <span className={`${styles.mono}`}>{API_BASE}</span>
+            {LIVE ? "Data: " : "API: "}
+            <span className={`${styles.mono}`}>{LIVE ? schema?.excel_path : API_BASE}</span>
+            {DataPicker && <DataPicker onChange={() => setDataVersion((v) => v + 1)} />}
           </div>
         </header>
 
@@ -248,7 +212,7 @@ export default function Page() {
                             value={numeric[key] ?? ""}
                             onChange={(e) => setNumeric((p) => ({ ...p, [key]: e.target.value }))}
                             inputMode="decimal"
-                            placeholder="e.g. 200"
+                            placeholder={placeholderFor(key)}
                             className={styles.input}
                           />
                         </div>
@@ -279,15 +243,23 @@ export default function Page() {
 
                   {/* Submit */}
                   <div className={styles.actions}>
-                    <button
-                      onClick={onSubmit}
-                      disabled={!canSubmit || predictLoading}
-                      className={`${styles.btn} ${styles.btnPrimary} ${
-                        !canSubmit || predictLoading ? styles.btnDisabled : ""
-                      }`}
-                    >
-                      {predictLoading ? "Searching…" : "Find matches"}
-                    </button>
+                    {!LIVE && (
+                      <button
+                        onClick={onSubmit}
+                        disabled={!canSubmit || predictLoading}
+                        className={`${styles.btn} ${styles.btnPrimary} ${
+                          !canSubmit || predictLoading ? styles.btnDisabled : ""
+                        }`}
+                      >
+                        {predictLoading ? "Searching…" : "Find matches"}
+                      </button>
+                    )}
+                    {LIVE && results && (
+                      <div className={styles.hint} role="status">
+                        Showing {matches.length} of {results.total} matching tests. Updates as you
+                        change inputs.
+                      </div>
+                    )}
 
                     {predictError && <div className={styles.errorBox}>{predictError}</div>}
                   </div>
@@ -297,23 +269,37 @@ export default function Page() {
           </div>
 
           {/* Results */}
+          <div className={styles.column}>
+          {Visual && (
+            <Visual
+              matches={matches}
+              shown={shown}
+              onShow={setPicked}
+              onExample={(cat, num) => {
+                setCategorical((p) => ({ ...Object.fromEntries(Object.keys(p).map((k) => [k, ""])), ...cat }));
+                setNumeric((p) => ({ ...Object.fromEntries(Object.keys(p).map((k) => [k, ""])), ...num }));
+              }}
+            />
+          )}
           <div className={styles.card}>
             <div className={styles.cardHeader}>
               <h2 className={styles.cardTitle}>Results</h2>
-              <a
-                className={styles.link}
-                href={`${API_BASE}/docs`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                API Docs
-              </a>
+              {!LIVE && (
+                <a
+                  className={styles.link}
+                  href={`${API_BASE}/docs`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  API Docs
+                </a>
+              )}
             </div>
 
             <div className={styles.cardBody}>
               {!results && (
                 <div className={styles.resultsEmpty}>
-                  Submit inputs to see the closest matching rows and their outputs.
+                  {LIVE ? "Choose or type any input" : "Submit inputs"} to see the closest matching rows and their outputs.
                 </div>
               )}
 
@@ -333,6 +319,15 @@ export default function Page() {
                             </span>
                           </div>
                         </div>
+                        {Visual && (
+                          <button
+                            className={`${styles.btn} ${styles.btnGhost}`}
+                            aria-pressed={m === shown}
+                            onClick={() => setPicked(m.matched_row)}
+                          >
+                            {m === shown ? "Shown in 3D" : "Show in 3D"}
+                          </button>
+                        )}
                       </div>
 
                       <div className={styles.tableWrap}>
@@ -392,6 +387,7 @@ export default function Page() {
                 Dropdown values are derived from your Excel categorical columns.
               </div>
             </div>
+          </div>
           </div>
         </section>
       </div>

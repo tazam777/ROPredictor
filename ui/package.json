@@ -6,7 +6,10 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "data:web": "python3 web/make-data.py",
+    "build:web": "npm run data:web && vite build --config web/vite.config.ts",
+    "test:web": "npm run data:web && python3 web/test/compare.py"
   },
   "dependencies": {
     "next": "16.1.6",
@@ -18,12 +21,17 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/three": "^0.188.0",
+    "@vitejs/plugin-react": "^5.2.0",
     "autoprefixer": "^10.4.24",
     "babel-plugin-react-compiler": "1.0.0",
     "eslint": "^9",
     "eslint-config-next": "16.1.6",
     "postcss": "^8.5.6",
     "tailwindcss": "^3.4.17",
-    "typescript": "^5"
+    "three": "^0.188.0",
+    "typescript": "^5",
+    "vite": "^7.3.8",
+    "vite-plugin-singlefile": "^2.3.4"
   }
 }
